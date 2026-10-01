@@ -15,6 +15,7 @@ const helmetMiddleware = helmet({
         'https://cdnjs.cloudflare.com',
         'https://fonts.googleapis.com',
         'https://www.googletagmanager.com',
+        'https://connect.facebook.net',     // Meta Pixel
       ],
       scriptSrcElem: [
         "'self'", "'unsafe-inline'",
@@ -22,10 +23,11 @@ const helmetMiddleware = helmet({
         'https://cdnjs.cloudflare.com',
         'https://fonts.googleapis.com',
         'https://www.googletagmanager.com',
+        'https://connect.facebook.net',     // Meta Pixel
       ],
       styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
       fontSrc: ["'self'", 'https://fonts.gstatic.com'],
-      imgSrc: ["'self'", 'data:', 'https:', 'https://*.google-analytics.com', 'https://www.googletagmanager.com'],
+      imgSrc: ["'self'", 'data:', 'https:', 'https://*.google-analytics.com', 'https://www.googletagmanager.com', 'https://www.facebook.com'],
       connectSrc: [
         "'self'",
         'https://app.recurrente.com',      // Recurrente API (iframe calls)
@@ -33,6 +35,8 @@ const helmetMiddleware = helmet({
         'https://*.google-analytics.com',
         'https://*.analytics.google.com',
         'https://www.googletagmanager.com',
+        'https://www.facebook.com',         // Meta Pixel
+        'https://connect.facebook.net',
       ],
       frameSrc: [
         'https://app.recurrente.com',      // Recurrente checkout iframe

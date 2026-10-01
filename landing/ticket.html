@@ -261,6 +261,23 @@
     .tk-ticket:nth-child(4) { animation-delay: 0.5s; }
     .tk-ticket:nth-child(5) { animation-delay: 0.6s; }
   </style>
+  <!-- Meta Pixel Code -->
+  <script>
+  !function(f,b,e,v,n,t,s)
+  {if(f.fbq)return;n=f.fbq=function(){n.callMethod?
+  n.callMethod.apply(n,arguments):n.queue.push(arguments)};
+  if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
+  n.queue=[];t=b.createElement(e);t.async=!0;
+  t.src=v;s=b.getElementsByTagName(e)[0];
+  s.parentNode.insertBefore(t,s)}(window, document,'script',
+  'https://connect.facebook.net/en_US/fbevents.js');
+  fbq('init', '1482462107137274');
+  fbq('track', 'PageView');
+  </script>
+  <noscript><img height="1" width="1" style="display:none"
+  src="https://www.facebook.com/tr?id=1482462107137274&ev=PageView&noscript=1"
+  /></noscript>
+  <!-- End Meta Pixel Code -->
 </head>
 <body>
   <div class="tk-page" id="page-root">
@@ -467,6 +484,8 @@
     const { order, tickets, event } = data;
     const qty = tickets.length;
 
+    trackPurchase(order, qty, event);
+
     // Intro
     document.getElementById('tk-intro').textContent =
       `${qty} ${qty === 1 ? 'entrada confirmada' : 'entradas confirmadas'} para ${event?.name || 'el evento'}`;
@@ -485,6 +504,24 @@
       const card = buildTicketCard(ticket, i + 1, qty, downloadToken, event);
       container.appendChild(card);
     });
+  }
+
+  // Meta Pixel — Purchase (una sola vez por orden, aunque recarguen la página)
+  function trackPurchase(order, qty, event) {
+    try {
+      if (typeof fbq !== 'function' || !order || !order.id) return;
+      const key = 'ph_fb_purchased_' + order.id;
+      if (localStorage.getItem(key)) return;
+      let info = {};
+      try { info = JSON.parse(sessionStorage.getItem('ph_fb_purchase') || '{}'); } catch (_) {}
+      const params = { content_type: 'product', num_items: qty, currency: 'GTQ' };
+      if (info.oid === order.id && info.value > 0) params.value = info.value;
+      if (info.oid === order.id && info.event_id) params.content_ids = [info.event_id];
+      if (event && event.name) params.content_name = event.name;
+      fbq('track', 'Purchase', params, { eventID: 'purchase_' + order.id });
+      localStorage.setItem(key, '1');
+      sessionStorage.removeItem('ph_fb_purchase');
+    } catch (_) {}
   }
 
   function buildTicketCard(ticket, num, total, downloadToken, event) {

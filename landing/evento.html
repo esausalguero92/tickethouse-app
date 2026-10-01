@@ -9,6 +9,23 @@
     gtag('js', new Date());
     gtag('config', 'G-N6RVQBJ1HJ');
   </script>
+  <!-- Meta Pixel Code -->
+  <script>
+  !function(f,b,e,v,n,t,s)
+  {if(f.fbq)return;n=f.fbq=function(){n.callMethod?
+  n.callMethod.apply(n,arguments):n.queue.push(arguments)};
+  if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
+  n.queue=[];t=b.createElement(e);t.async=!0;
+  t.src=v;s=b.getElementsByTagName(e)[0];
+  s.parentNode.insertBefore(t,s)}(window, document,'script',
+  'https://connect.facebook.net/en_US/fbevents.js');
+  fbq('init', '1482462107137274');
+  fbq('track', 'PageView');
+  </script>
+  <noscript><img height="1" width="1" style="display:none"
+  src="https://www.facebook.com/tr?id=1482462107137274&ev=PageView&noscript=1"
+  /></noscript>
+  <!-- End Meta Pixel Code -->
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
   <meta name="theme-color" content="#000000"/>
@@ -1050,6 +1067,21 @@ let currentStep     = 1;
 let appliedDiscount = null;
 let checkoutMounted = false;
 let checkoutOpen    = false; // true after clicking "Comprar entrada"
+// Meta Pixel — evita disparar el mismo evento más de una vez por carga de página
+const _fbFired = {};
+function fbTrackOnce(name, params) {
+  if (_fbFired[name]) return;
+  _fbFired[name] = true;
+  try { if (typeof fbq === 'function') fbq('track', name, params || {}); } catch (e) {}
+}
+function fbCartTotal() {
+  var el = document.getElementById('summary-total');
+  var v  = el ? parseFloat((el.textContent || '').replace(/[^0-9.]/g, '')) : NaN;
+  return isNaN(v) ? 0 : v;
+}
+function fbCartQty() {
+  return (tiers && tiers.length && typeof getTierTotalQty === 'function') ? getTierTotalQty() : quantity;
+}
 
 // ── Tier state ──────────────────────────────────────────────────────
 let tiers     = [];      // [{id, name, color, capacity, tickets_sold, active_phase}]
@@ -1206,6 +1238,11 @@ function renderEvent(available, artists) {
   const dateStr  = formatDate(event.event_date);
   const venue    = event.venue || '—';
   const price    = gtqPrice();
+
+  fbTrackOnce('ViewContent', {
+    content_name: title, content_ids: [String(event.id)], content_type: 'product',
+    value: price, currency: 'GTQ'
+  });
 
   // Right panel header (title, date, venue, price)
   document.getElementById('ev-title-right').textContent = title;
@@ -1524,6 +1561,10 @@ function setupLanding() {
 
 function openCheckout() {
   checkoutOpen = true;
+  fbTrackOnce('InitiateCheckout', {
+    content_name: event && event.name, content_ids: event ? [String(event.id)] : [],
+    content_type: 'product', value: fbCartTotal(), num_items: fbCartQty(), currency: 'GTQ'
+  });
   document.getElementById('ev-info').style.display     = 'none';
   document.getElementById('ev-checkout').classList.add('visible');
   // Restore buyer info saved before hiding (iOS/Safari can clear inputs in display:none containers)
@@ -1772,6 +1813,11 @@ function goToStep(n) {
   });
 
   currentStep = n;
+  if (n === 3) {
+    fbTrackOnce('AddPaymentInfo', {
+      content_ids: event ? [String(event.id)] : [], value: fbCartTotal(), currency: 'GTQ'
+    });
+  }
   // Hide event-level ticket card in Step 2 when event uses tiers
   var tcWrap = document.getElementById("ticket-card-wrap");
   if (tcWrap) tcWrap.style.display = (n === 2 && hasTiers()) ? "none" : "";
@@ -1968,6 +2014,13 @@ async function initCheckout() {
 }
 
 function onPaymentSuccess() {
+  // Guardar datos para que ticket.html dispare el evento Purchase de Meta Pixel
+  try {
+    sessionStorage.setItem('ph_fb_purchase', JSON.stringify({
+      oid: orderId, value: fbCartTotal(), qty: fbCartQty(),
+      event_id: event ? String(event.id) : '', event_name: event ? event.name : ''
+    }));
+  } catch (e) {}
   navigate('/ticket.html?estado=procesando&oid=' + encodeURIComponent(orderId || ''));
 }
 
