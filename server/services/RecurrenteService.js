@@ -27,11 +27,12 @@ const RECURRENTE_API = 'https://app.recurrente.com/api';
  * @param {number} opts.quantity       Cantidad de tickets
  * @param {number} opts.unitPriceGtq   Precio unitario en GTQ (centavos enteros)
  * @param {number} [opts.discountAmount] Descuento en GTQ (centavos) — opcional
+ * @param {number} [opts.serviceFeeCents] Cargo por servicio en GTQ (centavos) — opcional, línea aparte
  * @param {string} opts.buyerEmail     Email del comprador
  * @param {string} opts.buyerName      Nombre del comprador
  * @returns {Promise<{ checkoutId: string, checkoutUrl: string }>}
  */
-async function createCheckout({ orderId, eventId, eventName, quantity, unitPriceGtq, discountAmount, buyerEmail, buyerName }) {
+async function createCheckout({ orderId, eventId, eventName, quantity, unitPriceGtq, discountAmount, serviceFeeCents, buyerEmail, buyerName }) {
   if (!env.RECURRENTE_SECRET_KEY) {
     throw Object.assign(new Error('Recurrente no configurado (RECURRENTE_SECRET_KEY ausente)'), { status: 503 });
   }
@@ -46,6 +47,13 @@ async function createCheckout({ orderId, eventId, eventName, quantity, unitPrice
         currency:       'GTQ',
         quantity,
       },
+      // Cargo por servicio como línea separada (solo si el evento lo tiene)
+      ...(serviceFeeCents && serviceFeeCents > 0 ? [{
+        name:            'Cargo por servicio',
+        amount_in_cents: serviceFeeCents,
+        currency:        'GTQ',
+        quantity:        1,
+      }] : []),
     ],
     // Redirect de vuelta a ticket.html en modo polling (el webhook ya marcó la orden)
     success_url: `${env.PUBLIC_BASE_URL}/ticket.html?estado=procesando&oid=${encodeURIComponent(orderId)}`,

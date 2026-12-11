@@ -8,6 +8,7 @@ const { validateRequest, purchaseLimiter, paymentLimiter } = require('../middlew
 const { issueTickets, issueTicketsTiers } = require('../services/TicketService');
 const { notifyNewOrder } = require('../services/TelegramService');
 const { createCheckout, verifyWebhookSignature } = require('../services/RecurrenteService');
+const { computeServiceFee, round2 } = require('../services/FeeService');
 const env = require('../config/env');
 
 const router = Router();
@@ -64,6 +65,27 @@ router.post('/payment/intent',
       };
       return res.status(statusMap[data.error] || 400).json(data);
     }
+
+    // Cargo por servicio (comisión del evento) — se calcula y guarda aparte
+    if (data && data.order_id) {
+      const { data: ord } = await supabase
+        .from('orders')
+        .select('id, quantity, discount_amount_usd, event:events(price_gtq, service_fee_type, service_fee_value)')
+        .eq('id', data.order_id)
+        .maybeSingle();
+      if (ord && ord.event) {
+        const subtotal = Math.max(0, (Number(ord.event.price_gtq) || 0) * ord.quantity - (Number(ord.discount_amount_usd) || 0));
+        const fee = computeServiceFee(ord.event, { subtotal, quantity: ord.quantity });
+        if (fee > 0) {
+          const { error: feeErr } = await supabase.from('orders').update({ service_fee_gtq: fee }).eq('id', ord.id);
+          if (feeErr) {
+            console.error('[payment.intent] no se pudo guardar service_fee_gtq:', feeErr.message);
+            return res.status(500).json({ error: 'db_error' });
+          }
+        }
+        return res.json({ ...data, subtotal_gtq: round2(subtotal), service_fee_gtq: fee, total_gtq: round2(subtotal + fee) });
+      }
+    }
     return res.json(data);
   })
 );
@@ -97,7 +119,7 @@ router.post('/payment/intent/tiers',
     // 1. Cargar evento
     const { data: event, error: evErr } = await supabase
       .from('events')
-      .select('id, name, tickets_sold, max_per_order')
+      .select('id, name, tickets_sold, max_per_order, service_fee_type, service_fee_value')
       .eq('id', event_id)
       .maybeSingle();
 
@@ -161,6 +183,8 @@ router.post('/payment/intent/tiers',
 
     if (total <= 0) return res.status(400).json({ error: 'Total inválido' });
 
+    const serviceFee = computeServiceFee(event, { subtotal: total, quantity: totalQty });
+
     // 4. Insertar orden
     const { data: order, error: insErr } = await supabase
       .from('orders')
@@ -173,6 +197,7 @@ router.post('/payment/intent/tiers',
         payment_method: 'recurrente',
         payment_status: 'pending',
         tier_items:     tierItemsOut,
+        service_fee_gtq: serviceFee,
       })
       .select('id')
       .single();
@@ -182,10 +207,12 @@ router.post('/payment/intent/tiers',
       return res.status(500).json({ error: 'db_error' });
     }
 
-    console.log('[payment.intent.tiers] orden creada:', order.id, 'total:', total);
+    console.log('[payment.intent.tiers] orden creada:', order.id, 'total:', total, 'comisión:', serviceFee);
     return res.json({
-      order_id:   order.id,
-      total_gtq:  total,
+      order_id:        order.id,
+      subtotal_gtq:    round2(total),
+      service_fee_gtq: serviceFee,
+      total_gtq:       round2(total + serviceFee),
       quantity:   totalQty,
       tier_items: tierItemsOut,
     });
@@ -207,7 +234,7 @@ router.post('/payment/recurrente/checkout',
     // Verificar que la orden existe, está pendiente y obtener detalles
     const { data: order, error: oErr } = await supabase
       .from('orders')
-      .select('id, event_id, payment_status, quantity, amount_usd, discount_amount_usd, buyer_name, buyer_email, tier_items, event:events(name, code_prefix, price_gtq)')
+      .select('id, event_id, payment_status, quantity, amount_usd, discount_amount_usd, service_fee_gtq, buyer_name, buyer_email, tier_items, event:events(name, code_prefix, price_gtq)')
       .eq('id', order_id)
       .eq('payment_status', 'pending')
       .maybeSingle();
@@ -240,6 +267,7 @@ router.post('/payment/recurrente/checkout',
         quantity:      checkoutQty,
         unitPriceGtq,
         discountAmount: discountGtq,
+        serviceFeeCents: Math.round((Number(order.service_fee_gtq) || 0) * 100),
         buyerEmail:    order.buyer_email,
         buyerName:     order.buyer_name,
       }));

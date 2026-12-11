@@ -208,6 +208,19 @@ router.get('/event-summary',
 // EVENTOS — CRUD completo
 // ════════════════════════════════════════════════════════════════════
 
+// Valida y normaliza la comisión / cargo por servicio del evento.
+// Devuelve {} si no se envió, { error } si es inválida.
+function normalizeServiceFee(b) {
+  if (b.service_fee_type === undefined && b.service_fee_value === undefined) return {};
+  const type  = b.service_fee_type || 'none';
+  if (!['none', 'fixed', 'percent'].includes(type)) return { error: 'service_fee_type inválido' };
+  if (type === 'none') return { service_fee_type: 'none', service_fee_value: 0 };
+  const value = parseFloat(b.service_fee_value);
+  if (isNaN(value) || value < 0) return { error: 'La comisión debe ser un número ≥ 0' };
+  if (type === 'percent' && value > 100) return { error: 'La comisión en % no puede ser mayor a 100' };
+  return { service_fee_type: value > 0 ? type : 'none', service_fee_value: Math.round(value * 100) / 100 };
+}
+
 // GET /api/admin/events
 router.get('/events',
   requireAdmin,
@@ -215,7 +228,7 @@ router.get('/events',
     const supabase = getSupabase();
     const { data, error } = await supabase
       .from('events')
-      .select('id, name, event_date, venue, capacity, tickets_sold, price_gtq, active, code_prefix, image_url, images, location_url, created_at')
+      .select('id, name, event_date, venue, capacity, tickets_sold, price_gtq, active, code_prefix, image_url, images, location_url, service_fee_type, service_fee_value, created_at')
       .order('event_date', { ascending: false });
 
     if (error) return res.status(500).json({ error: error.message });
@@ -229,14 +242,18 @@ router.post('/events',
   body('name').trim().isLength({ min: 2, max: 200 }).withMessage('Nombre requerido (2-200 chars)'),
   body('event_date').isISO8601().withMessage('event_date debe ser fecha ISO'),
   body('venue').trim().isLength({ min: 2, max: 300 }).withMessage('venue requerido'),
-  body('capacity').isInt({ min: 1 }).withMessage('capacity debe ser entero > 0'),
+  // capacity ya no se pide en el formulario: la capacidad vive en las fases (commit c6f6251)
+  body('capacity').optional({ values: 'falsy' }).isInt({ min: 1 }).withMessage('capacity debe ser entero > 0'),
   body('price_gtq').isFloat({ gt: 0 }).withMessage('price_gtq debe ser > 0'),
-  body('max_per_order').optional().isInt({ min: 1, max: 10 }).withMessage('max_per_order 1-10'),
-  body('code_prefix').optional().trim().isLength({ min: 2, max: 4 }).withMessage('code_prefix 2-4 chars'),
+  body('max_per_order').optional({ values: 'falsy' }).isInt({ min: 1, max: 10 }).withMessage('max_per_order 1-10'),
+  body('code_prefix').optional({ values: 'falsy' }).trim().isLength({ min: 2, max: 4 }).withMessage('code_prefix 2-4 chars'),
   validateRequest,
   asyncHandler(async (req, res) => {
     const supabase = getSupabase();
     const { name, event_date, venue, capacity, price_gtq, max_per_order, code_prefix, description, image_url, location_url } = req.body;
+
+    const fee = normalizeServiceFee(req.body);
+    if (fee.error) return res.status(400).json({ error: fee.error });
 
     // Generar prefix automático si no se envía
     const prefix = code_prefix
@@ -247,12 +264,14 @@ router.post('/events',
       name:          name.trim(),
       event_date,
       venue:         venue.trim(),
-      capacity:      parseInt(capacity, 10),
+      capacity:      capacity ? parseInt(capacity, 10) : null,
       price_gtq:     parseFloat(price_gtq),
       max_per_order: max_per_order ? parseInt(max_per_order, 10) : 10,
       code_prefix:   prefix,
       active:        false, // inactivo por defecto hasta que el admin lo active
       tickets_sold:  0,
+      service_fee_type:  fee.service_fee_type  || 'none',
+      service_fee_value: fee.service_fee_value || 0,
     };
 
     if (description)  insert.description  = String(description).slice(0, 1000);
@@ -304,6 +323,10 @@ router.patch('/events/:id',
         ? decodeHtmlEntities(String(updates.location_url)).slice(0, 500)
         : null;
     }
+
+    const fee = normalizeServiceFee(req.body);
+    if (fee.error) return res.status(400).json({ error: fee.error });
+    Object.assign(updates, fee);
 
     if (!Object.keys(updates).length) return res.status(400).json({ error: 'no_fields_to_update' });
 

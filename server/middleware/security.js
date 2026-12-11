@@ -27,7 +27,7 @@ const helmetMiddleware = helmet({
       ],
       styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
       fontSrc: ["'self'", 'https://fonts.gstatic.com'],
-      imgSrc: ["'self'", 'data:', 'https:', 'https://*.google-analytics.com', 'https://www.googletagmanager.com', 'https://www.facebook.com'],
+      imgSrc: ["'self'", 'data:', 'blob:', 'https:', 'https://*.google-analytics.com', 'https://www.googletagmanager.com', 'https://www.facebook.com'],
       connectSrc: [
         "'self'",
         'https://app.recurrente.com',      // Recurrente API (iframe calls)

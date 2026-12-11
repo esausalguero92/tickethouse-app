@@ -759,6 +759,21 @@
                 <input type="number" id="ev-price" required min="0" step="0.01" class="adm-filter-input" placeholder="150.00"/>
               </label>
             </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-4)">
+              <label style="display:flex;flex-direction:column;gap:6px;font-size:12px;text-transform:uppercase;letter-spacing:.1em;color:var(--ph-text-dim)">
+                Cargo por servicio
+                <select id="ev-fee-type" class="adm-filter-input" onchange="onFeeTypeChange()">
+                  <option value="none">Sin comisión</option>
+                  <option value="fixed">Monto fijo por entrada (Q)</option>
+                  <option value="percent">Porcentaje del total (%)</option>
+                </select>
+              </label>
+              <label style="display:flex;flex-direction:column;gap:6px;font-size:12px;text-transform:uppercase;letter-spacing:.1em;color:var(--ph-text-dim)">
+                <span id="ev-fee-value-label">Valor</span>
+                <input type="number" id="ev-fee-value" min="0" step="0.01" class="adm-filter-input" placeholder="0.00" disabled/>
+              </label>
+            </div>
+            <span id="ev-fee-hint" style="font-size:11px;color:var(--ph-text-dim);margin-top:-8px">El comprador verá el precio de la entrada y la comisión por separado.</span>
             <label style="display:flex;flex-direction:column;gap:6px;font-size:12px;text-transform:uppercase;letter-spacing:.1em;color:var(--ph-text-dim)">
               Lugar *
               <input type="text" id="ev-venue" required maxlength="200" class="adm-filter-input" placeholder="Ej: Club XYZ, Ciudad de Guatemala"/>
@@ -1499,6 +1514,7 @@ function openEventoModal(eventoId) {
   document.getElementById('evento-form').reset();
   document.getElementById('evento-id').value = '';
   renderEventoImages([]);
+  document.getElementById('ev-fee-type').value = 'none';
   document.getElementById('ev-pending-list').innerHTML = '';
   _pendingImageFiles = [];
   const locStatus = document.getElementById('ev-location-url-status');
@@ -1511,6 +1527,8 @@ function openEventoModal(eventoId) {
       document.getElementById('ev-name').value   = ev.name || '';
       document.getElementById('ev-venue').value  = ev.venue || '';
       document.getElementById('ev-price').value  = ev.price_gtq || '';
+      document.getElementById('ev-fee-type').value  = ev.service_fee_type || 'none';
+      document.getElementById('ev-fee-value').value = (ev.service_fee_type && ev.service_fee_type !== 'none') ? Number(ev.service_fee_value || 0) : '';
       document.getElementById('ev-prefix').value       = ev.code_prefix    || '';
       document.getElementById('ev-location-url').value = ev.location_url || '';
       const locStatus = document.getElementById('ev-location-url-status');
@@ -1536,6 +1554,7 @@ function openEventoModal(eventoId) {
     }
   }
 
+  onFeeTypeChange();
   modal.style.display = 'flex';
 }
 
@@ -1603,6 +1622,17 @@ function evDropFiles(e) {
   document.getElementById('ev-drop-zone').classList.remove('drag-over');
   for (const f of e.dataTransfer.files) addPendingImage(f);
 }
+function onFeeTypeChange() {
+  const type  = document.getElementById('ev-fee-type').value;
+  const input = document.getElementById('ev-fee-value');
+  const label = document.getElementById('ev-fee-value-label');
+  input.disabled = type === 'none';
+  input.required = type !== 'none';
+  if (type === 'none') { input.value = ''; label.textContent = 'Valor'; }
+  else if (type === 'fixed') { label.textContent = 'Q por entrada'; input.max = ''; input.placeholder = '10.00'; }
+  else { label.textContent = '% sobre el total'; input.max = '100'; input.placeholder = '5'; }
+}
+
 function closeEventoModal() {
   document.getElementById('evento-modal').style.display = 'none';
   _editingEventoId = null;
@@ -1622,6 +1652,8 @@ async function submitEventoForm(e) {
     venue:       document.getElementById('ev-venue').value.trim(),
     price_gtq:   parseFloat(document.getElementById('ev-price').value),
     code_prefix:  prefix || null,
+    service_fee_type:  document.getElementById('ev-fee-type').value,
+    service_fee_value: parseFloat(document.getElementById('ev-fee-value').value) || 0,
     location_url: document.getElementById('ev-location-url').value.trim() || null,
     // image_url is managed by upload endpoint
     description:  document.getElementById('ev-desc').value.trim() || null,
@@ -1657,7 +1689,8 @@ async function submitEventoForm(e) {
     closeEventoModal();
     loadEventos();
   } catch (err) {
-    showToast(err.data?.error || err.message || 'Error al guardar.', 'error');
+    const det = err.data?.details?.map(d => d.message).join(' · ');
+    showToast(det || err.data?.error || err.message || 'Error al guardar.', 'error');
   } finally {
     btn.disabled = false;
     btn.textContent = 'Guardar';

@@ -54,6 +54,17 @@ router.get('/event/:code',
         .limit(1)
         .maybeSingle();
       eventCodeId = ecData ? ecData.id : null;
+
+      // Cargo por servicio (no viene en el RPC)
+      const { data: feeData } = await supabase
+        .from('events')
+        .select('service_fee_type, service_fee_value')
+        .eq('id', eventId)
+        .maybeSingle();
+      if (feeData) {
+        if (publicData.event && typeof publicData.event === 'object') Object.assign(publicData.event, feeData);
+        else Object.assign(publicData, feeData);
+      }
     }
 
     return res.json({ ...publicData, event_code_id: eventCodeId });
@@ -164,7 +175,7 @@ router.get('/events/active',
     const supabase = getSupabase();
     const { data, error } = await supabase
       .from('events')
-      .select('id, name, event_date, venue, capacity, tickets_sold, price_gtq, image_url, images, description, ticket_tiers(id, capacity, tickets_sold)')
+      .select('id, name, event_date, venue, capacity, tickets_sold, price_gtq, image_url, images, description, service_fee_type, service_fee_value, ticket_tiers(id, capacity, tickets_sold)')
       .eq('active', true)
       .order('event_date', { ascending: true });
 
@@ -188,7 +199,7 @@ router.get('/events/:id',
     const supabase = getSupabase();
     const { data, error } = await supabase
       .from('events')
-      .select('id, name, event_date, venue, capacity, tickets_sold, price_gtq, image_url, images, description, code_prefix')
+      .select('id, name, event_date, venue, capacity, tickets_sold, price_gtq, image_url, images, description, code_prefix, service_fee_type, service_fee_value')
       .eq('id', req.params.id)
       .eq('active', true)
       .single();

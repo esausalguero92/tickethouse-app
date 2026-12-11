@@ -874,7 +874,7 @@
             <div class="ev-sticky-inner">
               <div>
                 <div class="ev-sticky-price" id="sticky-price">Q0.00</div>
-                <div class="ev-sticky-note">por entrada · incluye cargos</div>
+                <div class="ev-sticky-note" id="sticky-note">por entrada</div>
               </div>
               <button class="ph-btn ph-btn--primary" id="btn-buy-sticky"
                 style="padding:14px 28px;font-size:14px;letter-spacing:.06em;">
@@ -989,6 +989,10 @@
                   <span id="summary-discount-label">Descuento</span>
                   <span id="summary-discount-amount">-Q0.00</span>
                 </div>
+                <div class="order-summary__row" id="summary-fee-row" style="display:none">
+                  <span id="summary-fee-label">Cargo por servicio</span>
+                  <span id="summary-fee-amount">Q0.00</span>
+                </div>
                 <div class="order-summary__row order-summary__row--total">
                   <span>Total</span>
                   <span id="summary-total">Q0.00</span>
@@ -1094,6 +1098,39 @@ function gtqPrice() {
 
 function hasTiers() { return tiers.length > 0; }
 
+// ── Cargo por servicio (comisión del evento) ────────────────────────
+// Debe coincidir con server/services/FeeService.js (el backend es la autoridad).
+function hasServiceFee() {
+  return !!(event && (event.service_fee_type === 'fixed' || event.service_fee_type === 'percent')
+    && Number(event.service_fee_value) > 0);
+}
+function serviceFee(subtotal, qty) {
+  if (!hasServiceFee() || !(subtotal > 0)) return 0;
+  var v = Number(event.service_fee_value);
+  var fee = event.service_fee_type === 'fixed' ? v * qty : subtotal * v / 100;
+  return Math.round(fee * 100) / 100;
+}
+function serviceFeeShortLabel() {
+  if (!hasServiceFee()) return '';
+  var v = Number(event.service_fee_value);
+  return event.service_fee_type === 'fixed'
+    ? 'Q' + v.toFixed(2) + ' cargo por servicio'
+    : v + '% cargo por servicio';
+}
+// Pinta la fila de comisión y devuelve el total final (subtotal + comisión)
+function renderFeeRow(subtotal, qty) {
+  var fee   = serviceFee(subtotal, qty);
+  var row   = document.getElementById('summary-fee-row');
+  var label = document.getElementById('summary-fee-label');
+  var amt   = document.getElementById('summary-fee-amount');
+  if (row) {
+    row.style.display = fee > 0 ? '' : 'none';
+    if (label) label.textContent = 'Cargo por servicio' + (event.service_fee_type === 'percent' ? ' (' + Number(event.service_fee_value) + '%)' : '');
+    if (amt) amt.textContent = 'Q' + fee.toFixed(2);
+  }
+  return subtotal + fee;
+}
+
 function getTierTotal() {
   return tiers.reduce(function(sum, t) {
     if (!t.active_phase) return sum;
@@ -1164,6 +1201,11 @@ async function init() {
     // Fetch fresh data even when event was cached (artists + event_code_id pueden cambiar)
     try {
       apiData = await api('GET', '/api/events/' + encodeURIComponent(id));
+      // Refrescar datos del evento (precio / comisión pueden haber cambiado)
+      if (apiData && apiData.event) {
+        event = Object.assign({}, event, apiData.event);
+        sessionStorage.setItem('ph_event', JSON.stringify(event));
+      }
       // Siempre actualizar event_code_id desde el servidor (no confiar en caché)
       if (apiData && apiData.event_code_id) {
         sessionStorage.setItem('ph_event_code_id', apiData.event_code_id);
@@ -1281,6 +1323,8 @@ function renderEvent(available, artists) {
   document.getElementById('tt-name').textContent  = title;
   document.getElementById('tt-price').textContent = 'Q' + price.toFixed(2);
   document.getElementById('sticky-price').textContent = 'Q' + price.toFixed(2);
+  var stickyNote = document.getElementById('sticky-note');
+  if (stickyNote) stickyNote.textContent = 'por entrada' + (hasServiceFee() ? ' + ' + serviceFeeShortLabel() : '');
 
   var avBar  = document.getElementById('tt-avail-bar');
   var avText = document.getElementById('tt-avail-text');
@@ -1638,15 +1682,16 @@ function updateSummary() {
     }).join('');
     var sl = document.getElementById('summary-line');
     if (sl) sl.innerHTML = lineHtml || (tierQty === 0 ? 'Sin localidades seleccionadas' : '');
+    var tierGrand = renderFeeRow(tierTotal, tierQty);
     var st = document.getElementById('summary-total');
-    if (st) st.textContent = 'Q' + tierTotal.toFixed(2);
+    if (st) st.textContent = 'Q' + tierGrand.toFixed(2);
     var tierPacks = getTierTotalPacks();
     var ml = document.getElementById('mini-summary-line');
     var mt = document.getElementById('mini-summary-total');
     var mc = document.getElementById('mcta-total');
     if (ml) ml.textContent = tierQty + ' entrada' + (tierQty !== 1 ? 's' : '') + (tierPacks !== tierQty ? ' (' + tierPacks + ' paq.)' : '');
-    if (mt) mt.textContent = 'Q' + tierTotal.toFixed(2);
-    if (mc) mc.textContent = 'Q' + tierTotal.toFixed(2);
+    if (mt) mt.textContent = 'Q' + tierGrand.toFixed(2);
+    if (mc) mc.textContent = 'Q' + tierGrand.toFixed(2);
     return;
   }
 
@@ -1654,13 +1699,14 @@ function updateSummary() {
   var base  = price * quantity;
   var label = quantity + ' ' + (quantity === 1 ? 'entrada' : 'entradas');
   document.getElementById('summary-line').textContent  = label + ' x Q' + price.toFixed(2);
-  document.getElementById('summary-total').textContent = 'Q' + base.toFixed(2);
+  var grand = renderFeeRow(base, quantity);
+  document.getElementById('summary-total').textContent = 'Q' + grand.toFixed(2);
   var ml2 = document.getElementById('mini-summary-line');
   var mt2 = document.getElementById('mini-summary-total');
   var mc2 = document.getElementById('mcta-total');
   if (ml2) ml2.textContent = label;
-  if (mt2) mt2.textContent = 'Q' + base.toFixed(2);
-  if (mc2) mc2.textContent = 'Q' + base.toFixed(2);
+  if (mt2) mt2.textContent = 'Q' + grand.toFixed(2);
+  if (mc2) mc2.textContent = 'Q' + grand.toFixed(2);
   if (appliedDiscount) reapplyDiscount();
 }
 
@@ -1694,9 +1740,10 @@ function applySummaryDiscount(discGTQ, finalGTQ) {
     discAmt.textContent   = '-Q' + discGTQ.toFixed(2);
     discRow.style.display = '';
   }
-  if (totalEl) totalEl.textContent = 'Q' + finalGTQ.toFixed(2);
-  if (mt)      mt.textContent      = 'Q' + finalGTQ.toFixed(2);
-  if (mc)      mc.textContent      = 'Q' + finalGTQ.toFixed(2);
+  var grandGTQ = renderFeeRow(finalGTQ, quantity);
+  if (totalEl) totalEl.textContent = 'Q' + grandGTQ.toFixed(2);
+  if (mt)      mt.textContent      = 'Q' + grandGTQ.toFixed(2);
+  if (mc)      mc.textContent      = 'Q' + grandGTQ.toFixed(2);
 }
 
 // ── Discount code ─────────────────────────────────────────────────────────
