@@ -1983,10 +1983,11 @@ async function createPaymentIntent() {
   }
 
   // Standard (non-tier) purchase
+  if (!event || !event.id) throw new Error('event_not_configured');
+  // Si el event_code_id en caché está vacío/inválido, se manda vacío y el servidor
+  // lo resuelve a partir de event_id (evita fallos por sessionStorage desactualizado).
   var ecId = sessionStorage.getItem('ph_event_code_id') || '';
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ecId)) {
-    throw new Error('event_not_configured');
-  }
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ecId)) ecId = '';
   var payload = {
     event_id:       event.id,
     event_code:     sessionStorage.getItem('ph_event_code') || '',

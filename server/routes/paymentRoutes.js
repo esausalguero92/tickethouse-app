@@ -19,7 +19,14 @@ const router = Router();
 // El frontend recibe order_id + total_gtq para mostrar checkout.
 router.post('/payment/intent',
   purchaseLimiter,
-  body('event_code_id').custom(v => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)).withMessage('event_code_id invalido'),
+  // event_code_id puede venir vacío (caché del navegador desactualizada); en ese caso
+  // se resuelve en el servidor a partir de event_id.
+  body('event_code_id').custom((v, { req }) => {
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (v && uuid.test(v)) return true;
+    if (req.body.event_id && uuid.test(String(req.body.event_id))) return true;
+    throw new Error('event_code_id invalido');
+  }),
   body('full_name').trim().isLength({ min: 2, max: 120 }).withMessage('Nombre requerido (2-120 chars)'),
   body('email').trim().isEmail().normalizeEmail().withMessage('Email invalido'),
   body('quantity').custom(v => {
@@ -38,9 +45,24 @@ router.post('/payment/intent',
   validateRequest,
   asyncHandler(async (req, res) => {
     const supabase = getSupabase();
-    const { event_code_id, full_name, email, phone, quantity, age_verified, terms_accepted, discount_code } = req.body;
+    const { full_name, email, phone, quantity, age_verified, terms_accepted, discount_code, event_id } = req.body;
+    let { event_code_id } = req.body;
     const ip = (req.ip || '').replace('::ffff:', '');
     const ua = req.headers['user-agent'] || '';
+
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!event_code_id || !UUID_RE.test(event_code_id)) {
+      const { data: ec } = await supabase
+        .from('event_codes')
+        .select('id')
+        .eq('event_id', event_id)
+        .eq('active', true)
+        .limit(1)
+        .maybeSingle();
+      if (!ec) return res.status(404).json({ error: 'event_code_invalid' });
+      console.warn('[payment.intent] event_code_id resuelto en servidor para event', event_id);
+      event_code_id = ec.id;
+    }
 
     const { data, error } = await supabase.rpc('rpc_create_purchase_intent', {
       p_event_code_id:  event_code_id,
