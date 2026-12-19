@@ -16,3 +16,6 @@ Detalle_*
 Complementarios_*
 server/routes/.fuse_hidden*
 _to_delete/
+
+# Salidas de Claude y archivos con datos sensibles (nunca al repo)
+Claude outputs/

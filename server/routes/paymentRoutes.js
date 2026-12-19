@@ -309,6 +309,23 @@ router.post('/payment/recurrente/checkout',
   })
 );
 
+// ── POST /api/payment/client-event ─────────────────────────────────
+// El checkout embebido de Recurrente avisa al navegador (no al servidor) cuando un pago
+// falla antes del cobro (datos de tarjeta, 3DS, rechazo). Sin esto no queda rastro en
+// ningún lado. El frontend reporta el motivo aquí y queda en el log del servidor.
+router.post('/payment/client-event',
+  body('kind').isIn(['payment_failed', 'checkout_error']).withMessage('kind invalido'),
+  body('order_id').optional({ nullable: true }).isUUID().withMessage('order_id invalido'),
+  body('message').optional().isString().isLength({ max: 300 }),
+  validateRequest,
+  asyncHandler(async (req, res) => {
+    const { kind, order_id, message } = req.body;
+    const ua = String(req.headers['user-agent'] || '').slice(0, 250);
+    console.warn('[payment.client-event]', kind, 'order:', order_id || '-', 'msg:', JSON.stringify(message || ''), 'ua:', ua);
+    return res.json({ ok: true });
+  })
+);
+
 // ── POST /api/webhooks/recurrente ─────────────────────────────────
 // Endpoint de webhook de Recurrente (Svix HMAC-SHA256).
 // Los tickets se emiten AQUÍ, no en el callback del iframe.
@@ -349,6 +366,14 @@ router.post('/webhooks/recurrente',
       await supabase.from('webhook_events').insert({ svix_id: svixId });
     }
 
+    // Si algo falla más abajo, liberar el svix_id: si no, el reintento de Recurrente
+    // se descarta como "duplicado" y la orden queda sin tickets.
+    const releaseSvix = async () => {
+      if (!svixId) return;
+      try { await supabase.from('webhook_events').delete().eq('svix_id', svixId); }
+      catch (e) { console.error('[webhook.recurrente] No se pudo liberar svix_id:', e.message); }
+    };
+
     // FIX: Recurrente usa `event_type` para el nombre del evento; `type` es el método de pago ("payment")
     const eventType = payload.event_type;
 
@@ -376,6 +401,7 @@ router.post('/webhooks/recurrente',
 
     if (!orderId) {
       console.error('[webhook.recurrente] No se pudo determinar order_id (svix_id:', svixId, 'checkout:', payload.checkout && payload.checkout.id, ')');
+      await releaseSvix();
       return res.status(400).json({ error: 'missing_order_id' });
     }
 
@@ -388,17 +414,26 @@ router.post('/webhooks/recurrente',
 
     if (oErr || !order) {
       console.error('[webhook.recurrente] Orden no encontrada:', orderId);
+      await releaseSvix();
       return res.status(404).json({ error: 'order_not_found' });
     }
 
     // Si ya fue pagada (otro webhook duplicado llegó primero)
+    let alreadyPaid = false;
     if (order.payment_status === 'paid') {
-      console.log('[webhook.recurrente] Orden ya pagada:', orderId);
-      return res.json({ ok: true, already_paid: true });
+      const { data: existingTickets } = await supabase
+        .from('tickets').select('id').eq('order_id', orderId).limit(1);
+      if (existingTickets && existingTickets.length > 0) {
+        console.log('[webhook.recurrente] Orden ya pagada:', orderId);
+        return res.json({ ok: true, already_paid: true });
+      }
+      // Pagada pero sin tickets (un intento anterior falló al emitir) → reintentar emisión
+      console.warn('[webhook.recurrente] Orden pagada sin tickets, reintentando emisión:', orderId);
+      alreadyPaid = true;
     }
 
     // 6. Marcar orden como pagada con método recurrente
-    const { error: upErr } = await supabase
+    const { error: upErr } = alreadyPaid ? { error: null } : await supabase
       .from('orders')
       .update({
         payment_status:       'paid',
@@ -411,6 +446,7 @@ router.post('/webhooks/recurrente',
 
     if (upErr) {
       console.error('[webhook.recurrente] Error actualizando orden:', upErr.message);
+      await releaseSvix();
       return res.status(500).json({ error: 'db_update_failed' });
     }
 
@@ -449,7 +485,8 @@ router.post('/webhooks/recurrente',
       }
     } catch (e) {
       console.error('[webhook.recurrente] Error emitiendo tickets:', e.message);
-      // El webhook ya confirmó pago — el admin puede re-emitir manualmente
+      // Liberar svix_id para que el reintento de Recurrente vuelva a intentar la emisión
+      await releaseSvix();
       return res.status(500).json({ error: 'ticket_issue_failed', order_id: orderId });
     }
 

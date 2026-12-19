@@ -596,6 +596,9 @@
       cursor: pointer; transition: background .15s;
     }
     .checkout-error__retry:hover { background: var(--surface); }
+    .checkout-notice { display: flex; flex-direction: column; gap: 10px; margin: 0 0 12px; padding: 14px 16px; border-radius: 12px; border: 1px solid rgba(255,90,90,.45); background: rgba(255,90,90,.08); }
+    .checkout-notice[hidden] { display: none; }
+    .checkout-notice p { font-size: 13px; line-height: 1.55; margin: 0; }
 
     /* ── Buttons ──────────────────────────────────────────────────── */
     .ph-btn {
@@ -1022,8 +1025,12 @@
                   <span>Preparando pago seguro&hellip;</span>
                 </div>
                 <div id="checkout-error" class="checkout-error" hidden>
-                  <p>No se pudo iniciar el pago.<br/>Verificá tu conexión e intentá de nuevo.</p>
+                  <p>No se pudo preparar el pago.<br/>Revisá tu conexión e intentá de nuevo.</p>
                   <button class="checkout-error__retry" id="checkout-retry-btn">Reintentar</button>
+                </div>
+                <div id="checkout-notice" class="checkout-notice" role="alert" hidden>
+                  <p id="checkout-notice-text"></p>
+                  <button class="checkout-error__retry" id="checkout-notice-retry" hidden>Generar nuevo enlace de pago</button>
                 </div>
                 <div id="recurrente-checkout-container"></div>
               </div>
@@ -1829,6 +1836,12 @@ function setupSteps() {
   document.getElementById('step3-back').addEventListener('click', function() {
     checkoutMounted = false; goToStep(2);
   });
+  document.getElementById('checkout-notice-retry').addEventListener('click', function() {
+    document.getElementById('checkout-notice').hidden = true;
+    document.getElementById('checkout-loading').style.display = 'flex';
+    checkoutMounted = false; // orderId se conserva → initCheckout crea un checkout nuevo para la misma orden
+    initCheckout();
+  });
   document.getElementById('checkout-retry-btn').addEventListener('click', function() {
     document.getElementById('checkout-error').hidden = true;
     document.getElementById('checkout-loading').style.display = 'flex';
@@ -2016,6 +2029,7 @@ async function initCheckout() {
 
   loadingEl.style.display = 'flex';
   errorEl.hidden          = true;
+  document.getElementById('checkout-notice').hidden = true;
   containerEl.innerHTML   = '';
   containerEl.style.display = ''; // Restaurar visibilidad por si onPaymentFailure lo ocultó
 
@@ -2040,8 +2054,8 @@ async function initCheckout() {
       onSuccess: function() {
         onPaymentSuccess();
       },
-      onFailure: function() {
-        onPaymentFailure();
+      onFailure: function(data) {
+        onPaymentFailure(data);
       },
       onPaymentInProgress: function() {
         // Pago con transferencia bancaria en proceso — mismo flujo de polling
@@ -2051,6 +2065,7 @@ async function initCheckout() {
 
   } catch (err) {
     console.error('[checkout]', err);
+    reportPaymentEvent('checkout_error', err && err.message);
     loadingEl.style.display = 'none';
     if (err && err.message === 'event_not_configured') {
       errorEl.textContent = 'Este evento no está disponible para compra en este momento. Contactanos para más información.';
@@ -2072,14 +2087,42 @@ function onPaymentSuccess() {
   navigate('/ticket.html?estado=procesando&oid=' + encodeURIComponent(orderId || ''));
 }
 
-function onPaymentFailure() {
-  checkoutMounted = false;
-  // NO limpiar el container aquí — initCheckout() ya lo hace al reintentar.
-  // Limpiar prematuramente borra el formulario si onFailure dispara por error de red o 3DS cancelado.
-  document.getElementById('recurrente-checkout-container').style.display = 'none';
-  document.getElementById('checkout-error').hidden  = false;
+// Recurrente (modo embebido) NO muestra sus errores dentro del iframe: los envía a esta
+// página vía postMessage (recurrente-plugin:payment-failed) con el texto en data.error/notice.
+// Eso incluye datos de tarjeta mal escritos, fallas de 3D Secure y rechazos del banco.
+// Antes ocultábamos el checkout y mostrábamos "Verificá tu conexión", y se perdía la orden.
+// Ahora mostramos el motivo real, dejamos el formulario visible para reintentar y
+// reportamos el motivo al backend (queda en el log del servidor).
+function onPaymentFailure(data) {
+  var raw = (data && (data.error || data.notice)) || '';
+  raw = String(raw).trim().slice(0, 300);
+  reportPaymentEvent('payment_failed', raw);
+
+  var needsNewLink = /demasiados intentos|expir|too many|expired/i.test(raw);
+  var text = (raw ? 'Tu pago no se completó: “' + raw + '”. ' : 'Tu pago no se completó. ') +
+    (needsNewLink
+      ? 'Generá un nuevo enlace de pago con el botón de abajo.'
+      : 'Revisá los datos e intentá de nuevo en el formulario de abajo. Si tu banco rechaza la tarjeta: probá con otra tarjeta, habilitá las compras en línea en la app de tu banco, o elegí “Efectivo en Akisí”.');
+
   document.getElementById('checkout-loading').style.display = 'none';
-  orderId = null;
+  document.getElementById('checkout-error').hidden = true;
+  document.getElementById('checkout-notice-text').textContent = text;
+  document.getElementById('checkout-notice-retry').hidden = !needsNewLink;
+  var notice = document.getElementById('checkout-notice');
+  notice.hidden = false;
+  try { notice.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+  // Conservamos orderId y el iframe: el cliente puede corregir y reintentar sin empezar de cero.
+}
+
+function reportPaymentEvent(kind, message) {
+  try {
+    fetch('/api/payment/client-event', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      keepalive: true,
+      body: JSON.stringify({ kind: kind, order_id: orderId || null, message: String(message || '').slice(0, 300) }),
+    }).catch(function() {});
+  } catch (e) {}
 }
 
 // ── Boot ──────────────────────────────────────────────────────────────────
