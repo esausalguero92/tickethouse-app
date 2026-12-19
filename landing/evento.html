@@ -1602,7 +1602,7 @@ function setupLanding() {
 
   document.getElementById('mcta-back').addEventListener('click', function() {
     if (currentStep > 1) {
-      if (currentStep === 3) checkoutMounted = false;
+      if (currentStep === 3) { checkoutMounted = false; orderId = null; }
       goToStep(currentStep - 1);
     } else {
       closeCheckout();
@@ -1834,7 +1834,8 @@ function setupSteps() {
     if (validateStep2()) { goToStep(3); initCheckout(); }
   });
   document.getElementById('step3-back').addEventListener('click', function() {
-    checkoutMounted = false; goToStep(2);
+    // Modificar pedido → la próxima vez se crea una orden nueva con los datos actualizados
+    checkoutMounted = false; orderId = null; goToStep(2);
   });
   document.getElementById('checkout-notice-retry').addEventListener('click', function() {
     document.getElementById('checkout-notice').hidden = true;

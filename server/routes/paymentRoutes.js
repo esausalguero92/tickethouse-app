@@ -408,7 +408,7 @@ router.post('/webhooks/recurrente',
     // 5. Obtener orden y verificar que está pendiente
     const { data: order, error: oErr } = await supabase
       .from('orders')
-      .select('id, event_id, buyer_id, buyer_name, buyer_email, quantity, tier_items, payment_status, event:events(name, event_date, venue, code_prefix, location_url)')
+      .select('id, event_id, buyer_id, buyer_name, buyer_email, quantity, tier_items, payment_status, paid_at, event:events(name, event_date, venue, code_prefix, location_url)')
       .eq('id', orderId)
       .maybeSingle();
 
@@ -421,11 +421,18 @@ router.post('/webhooks/recurrente',
     // Si ya fue pagada (otro webhook duplicado llegó primero)
     let alreadyPaid = false;
     if (order.payment_status === 'paid') {
-      const { data: existingTickets } = await supabase
+      const { data: existingTickets, error: tErr } = await supabase
         .from('tickets').select('id').eq('order_id', orderId).limit(1);
-      if (existingTickets && existingTickets.length > 0) {
+      if (!tErr && existingTickets && existingTickets.length > 0) {
         console.log('[webhook.recurrente] Orden ya pagada:', orderId);
         return res.json({ ok: true, already_paid: true });
+      }
+      // Si no se pudo consultar, o el pago se marcó hace < 2 min (otra emisión puede estar
+      // en curso), no reemitir ahora: responder 503 para que Recurrente reintente más tarde.
+      const paidRecently = order.paid_at && (Date.now() - new Date(order.paid_at).getTime()) < 2 * 60 * 1000;
+      if (tErr || paidRecently) {
+        await releaseSvix();
+        return res.status(503).json({ error: 'retry_later', order_id: orderId });
       }
       // Pagada pero sin tickets (un intento anterior falló al emitir) → reintentar emisión
       console.warn('[webhook.recurrente] Orden pagada sin tickets, reintentando emisión:', orderId);
